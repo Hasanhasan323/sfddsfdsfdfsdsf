@@ -47,6 +47,7 @@ stage3-debug/bin/zig build test docs \
   --maxrss ${ZSF_MAX_RSS:-0} \
   --zig-lib-dir "$PWD/../lib" \
   -Denable-macos-sdk \
+  -Denable-ios-sdk \
   -Dstatic-llvm \
   -Dskip-non-native \
   --search-prefix "$PREFIX" \
