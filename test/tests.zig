@@ -412,6 +412,14 @@ const module_test_targets = blk: {
 
         .{
             .target = .{
+                .cpu_arch = .loongarch32,
+                .os_tag = .linux,
+                .abi = .none,
+            },
+        },
+
+        .{
+            .target = .{
                 .cpu_arch = .loongarch64,
                 .os_tag = .linux,
                 .abi = .none,
@@ -430,6 +438,25 @@ const module_test_targets = blk: {
                 .cpu_arch = .loongarch64,
                 .os_tag = .linux,
                 .abi = .musl,
+            },
+            .linkage = .dynamic,
+            .link_libc = true,
+            .extra_target = true,
+        },
+        .{
+            .target = .{
+                .cpu_arch = .loongarch64,
+                .os_tag = .linux,
+                .abi = .muslsf,
+            },
+            .link_libc = true,
+            .extra_target = true,
+        },
+        .{
+            .target = .{
+                .cpu_arch = .loongarch64,
+                .os_tag = .linux,
+                .abi = .muslsf,
             },
             .linkage = .dynamic,
             .link_libc = true,
@@ -443,6 +470,15 @@ const module_test_targets = blk: {
             },
             .link_libc = true,
         },
+        .{
+            .target = .{
+                .cpu_arch = .loongarch64,
+                .os_tag = .linux,
+                .abi = .gnusf,
+            },
+            .link_libc = true,
+            .extra_target = true,
+        },
 
         .{
             .target = .{
@@ -734,8 +770,6 @@ const module_test_targets = blk: {
             },
             .linkage = .dynamic,
             .link_libc = true,
-            // https://github.com/ziglang/zig/issues/2256
-            .skip_modules = &.{"std"},
             .extra_target = true,
         },
         .{
@@ -765,8 +799,6 @@ const module_test_targets = blk: {
                 .abi = .gnueabi,
             },
             .link_libc = true,
-            // https://github.com/ziglang/zig/issues/2256
-            .skip_modules = &.{"std"},
             .extra_target = true,
         },
         .{
@@ -805,15 +837,6 @@ const module_test_targets = blk: {
             .link_libc = true,
             .extra_target = true,
         },
-        // glibc's build-many-glibcs.py currently only builds this target for ELFv1.
-        // .{
-        //     .target = .{
-        //         .cpu_arch = .powerpc64,
-        //         .os_tag = .linux,
-        //         .abi = .gnu,
-        //     },
-        //     .link_libc = true,
-        // },
         .{
             .target = .{
                 .cpu_arch = .powerpc64le,
@@ -1713,20 +1736,26 @@ const c_abi_targets = blk: {
             },
         },
 
-        // https://gitlab.com/qemu-project/qemu/-/issues/3291
-        // .{
-        //     .target = .{
-        //         .cpu_arch = .hexagon,
-        //         .os_tag = .linux,
-        //         .abi = .musl,
-        //     },
-        // },
+        .{
+            .target = .{
+                .cpu_arch = .hexagon,
+                .os_tag = .linux,
+                .abi = .musl,
+            },
+        },
 
         .{
             .target = .{
                 .cpu_arch = .loongarch64,
                 .os_tag = .linux,
                 .abi = .musl,
+            },
+        },
+        .{
+            .target = .{
+                .cpu_arch = .loongarch64,
+                .os_tag = .linux,
+                .abi = .muslsf,
             },
         },
 
@@ -2196,27 +2225,6 @@ pub fn addStandaloneTests(
             .simple_skip_release_safe = mem.indexOfScalar(OptimizeMode, optimize_modes, .ReleaseSafe) == null,
             .simple_skip_release_fast = mem.indexOfScalar(OptimizeMode, optimize_modes, .ReleaseFast) == null,
             .simple_skip_release_small = mem.indexOfScalar(OptimizeMode, optimize_modes, .ReleaseSmall) == null,
-        });
-        const test_cases_dep_step = test_cases_dep.builder.default_step;
-        test_cases_dep_step.name = b.dupe(test_cases_dep_name);
-        step.dependOn(test_cases_dep.builder.default_step);
-    }
-    return step;
-}
-
-pub fn addLinkTests(
-    b: *std.Build,
-    enable_macos_sdk: bool,
-    enable_ios_sdk: bool,
-    enable_symlinks_windows: bool,
-) *Step {
-    const step = b.step("test-link", "Run the linker tests");
-    if (compilerHasPackageManager(b)) {
-        const test_cases_dep_name = "link_test_cases";
-        const test_cases_dep = b.dependency(test_cases_dep_name, .{
-            .enable_ios_sdk = enable_ios_sdk,
-            .enable_macos_sdk = enable_macos_sdk,
-            .enable_symlinks_windows = enable_symlinks_windows,
         });
         const test_cases_dep_step = test_cases_dep.builder.default_step;
         test_cases_dep_step.name = b.dupe(test_cases_dep_name);
@@ -2749,6 +2757,7 @@ pub fn wouldUseLlvm(use_llvm: ?bool, query: std.Target.Query, optimize_mode: Opt
 
 const CAbiTestOptions = struct {
     test_target_filters: []const []const u8,
+    optimize_modes: []const OptimizeMode,
     skip_non_native: bool,
     skip_wasm: bool,
     skip_freebsd: bool,
@@ -2758,42 +2767,37 @@ const CAbiTestOptions = struct {
     skip_darwin: bool,
     skip_linux: bool,
     skip_llvm: bool,
-    skip_release: bool,
     max_rss: usize = 0,
 };
 
 pub fn addCAbiTests(b: *std.Build, options: CAbiTestOptions) *Step {
     const step = b.step("test-c-abi", "Run the C ABI tests");
 
-    const optimize_modes: [3]OptimizeMode = .{ .Debug, .ReleaseSafe, .ReleaseFast };
+    for (c_abi_targets) |c_abi_target| {
+        if (options.skip_non_native and !c_abi_target.target.isNative()) continue;
 
-    for (optimize_modes) |optimize_mode| {
-        if (optimize_mode != .Debug and options.skip_release) continue;
+        if (options.skip_wasm and c_abi_target.target.cpu_arch != null and c_abi_target.target.cpu_arch.?.isWasm()) continue;
 
-        for (c_abi_targets) |c_abi_target| {
-            if (options.skip_non_native and !c_abi_target.target.isNative()) continue;
+        if (options.skip_freebsd and c_abi_target.target.os_tag == .freebsd) continue;
+        if (options.skip_netbsd and c_abi_target.target.os_tag == .netbsd) continue;
+        if (options.skip_openbsd and c_abi_target.target.os_tag == .openbsd) continue;
+        if (options.skip_windows and c_abi_target.target.os_tag == .windows) continue;
+        if (options.skip_darwin and c_abi_target.target.os_tag != null and c_abi_target.target.os_tag.?.isDarwin()) continue;
+        if (options.skip_linux and c_abi_target.target.os_tag == .linux) continue;
 
-            if (options.skip_wasm and c_abi_target.target.cpu_arch != null and c_abi_target.target.cpu_arch.?.isWasm()) continue;
+        const resolved_target = b.resolveTargetQuery(c_abi_target.target);
+        const triple_txt = resolved_target.query.zigTriple(b.allocator) catch @panic("OOM");
+        const target = &resolved_target.result;
 
-            if (options.skip_freebsd and c_abi_target.target.os_tag == .freebsd) continue;
-            if (options.skip_netbsd and c_abi_target.target.os_tag == .netbsd) continue;
-            if (options.skip_openbsd and c_abi_target.target.os_tag == .openbsd) continue;
-            if (options.skip_windows and c_abi_target.target.os_tag == .windows) continue;
-            if (options.skip_darwin and c_abi_target.target.os_tag != null and c_abi_target.target.os_tag.?.isDarwin()) continue;
-            if (options.skip_linux and c_abi_target.target.os_tag == .linux) continue;
+        if (options.test_target_filters.len > 0) {
+            for (options.test_target_filters) |filter| {
+                if (std.mem.indexOf(u8, triple_txt, filter) != null) break;
+            } else continue;
+        }
 
-            const would_use_llvm = wouldUseLlvm(c_abi_target.use_llvm, c_abi_target.target, .Debug);
+        for (options.optimize_modes) |optimize_mode| {
+            const would_use_llvm = wouldUseLlvm(c_abi_target.use_llvm, c_abi_target.target, optimize_mode);
             if (options.skip_llvm and would_use_llvm) continue;
-
-            const resolved_target = b.resolveTargetQuery(c_abi_target.target);
-            const triple_txt = resolved_target.query.zigTriple(b.allocator) catch @panic("OOM");
-            const target = &resolved_target.result;
-
-            if (options.test_target_filters.len > 0) {
-                for (options.test_target_filters) |filter| {
-                    if (std.mem.indexOf(u8, triple_txt, filter) != null) break;
-                } else continue;
-            }
 
             const test_mod = b.createModule(.{
                 .root_source_file = b.path("test/c_abi/main.zig"),
