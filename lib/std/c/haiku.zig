@@ -18,7 +18,14 @@ comptime {
 }
 
 pub const B_OS_NAME_LENGTH = 32;
+pub const B_INFINITE_TIMEOUT = std.math.maxInt(i64);
+pub const B_ABSOLUTE_TIMEOUT = 0x10;
 
+pub const TLS_USER_THREAD_SLOT = 4;
+
+pub extern "root" fn _kern_get_thread_info(id: thread_id, info: *Thread_info) status_t;
+pub extern "root" fn _kern_block_thread(flags: u32, timeout: i64) status_t;
+pub extern "root" fn _kern_unblock_thread(thread: thread_id, status: status_t) status_t;
 pub extern "root" fn _kern_open_dir(fd: fd_t, path: [*:0]const u8) fd_t;
 pub extern "root" fn _kern_read_dir(fd: fd_t, buffer: [*]u8, bufferSize: usize, maxCount: u32) isize;
 pub extern "root" fn _kern_rewind_dir(fd: fd_t) status_t;
@@ -27,10 +34,35 @@ pub extern "root" fn _kern_read_stat(fd: fd_t, path: [*:0]const u8, traverseLink
 pub extern "root" fn find_thread(thread_name: ?*anyopaque) i32;
 pub extern "root" fn get_system_info(system_info: *system_info) usize;
 
+pub extern "root" fn tls_get(index: i32) ?*anyopaque;
+
 pub extern "root" fn _errnop() *i32;
 
 pub extern "root" fn readv_pos(fd: fd_t, pos: off_t, vec: [*]const std.c.iovec, count: i32) isize;
 pub extern "root" fn writev_pos(fd: fd_t, pos: off_t, vec: [*]const std.c.iovec_const, count: i32) isize;
+
+pub const Thread_info = extern struct {
+    thread: thread_id,
+    team: team_id,
+    name: [B_OS_NAME_LENGTH]u8,
+    state: thread_state,
+    priority: i32,
+    sem: sem_id,
+    user_time: i64,
+    kernel_time: i64,
+    stack_base: ?*anyopaque,
+    stack_end: ?*anyopaque,
+};
+
+pub const thread_state = enum(i32) {
+    B_THREAD_RUNNING = 1,
+    B_THREAD_READY,
+    B_THREAD_RECEIVING,
+    B_THREAD_ASLEEP,
+    B_THREAD_SUSPENDED,
+    B_THREAD_WAITING,
+    _,
+};
 
 pub const system_info = extern struct {
     boot_time: i64,
@@ -58,6 +90,14 @@ pub const system_info = extern struct {
     kernel_build_time: [B_OS_NAME_LENGTH]u8,
     kernel_version: i64,
     abi: u32,
+};
+
+pub const user_thread = extern struct {
+    pthread: ?*anyopaque,
+    flags: u32,
+    wait_status: status_t,
+    defer_signals: i32,
+    pending_signals: std.c.sigset_t,
 };
 
 pub const area_id = i32;
