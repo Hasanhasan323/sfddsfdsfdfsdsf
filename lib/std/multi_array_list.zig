@@ -244,7 +244,7 @@ pub fn MultiArrayList(comptime T: type) type {
         /// The caller owns the returned memory. Empties this MultiArrayList.
         pub fn toOwnedSlice(self: *Self) Slice {
             const result = self.slice();
-            self.* = .{};
+            self.* = .empty;
             return result;
         }
 
@@ -269,9 +269,9 @@ pub fn MultiArrayList(comptime T: type) type {
                 return @as([*]FieldType(field), undefined)[0..self.len];
             }
 
-            // Step-by-step computation to remove any @alignCast that could fail at runtime.
+            // Step-by-step computation to remove all @alignCast
             const offset: comptime_int = sizes.offsets[@intFromEnum(field)];
-            const group: [*]align(@alignOf(FieldType(field))) [offset]u8 = @ptrCast(self.alignedBytes());
+            const group: [*]align(@alignOf(FieldType(field))) [offset]u8 = @ptrCast(self.allocatedBytes().ptr);
             const ptr: [*]FieldType(field) = @ptrCast(&group[self.capacity]);
             return ptr[0..self.len];
         }
@@ -515,7 +515,7 @@ pub fn MultiArrayList(comptime T: type) type {
 
         pub fn clearAndFree(self: *Self, gpa: Allocator) void {
             gpa.free(self.allocatedBytes());
-            self.* = .{};
+            self.* = .empty;
         }
 
         /// Reduce length to `new_len`.
@@ -588,7 +588,7 @@ pub fn MultiArrayList(comptime T: type) type {
         /// Create a copy of this list with a new backing store,
         /// using the specified allocator.
         pub fn clone(self: Self, gpa: Allocator) Allocator.Error!Self {
-            var result = Self{};
+            var result: Self = .empty;
             errdefer result.deinit(gpa);
             try result.ensureTotalCapacity(gpa, self.len);
             result.len = self.len;
@@ -677,11 +677,15 @@ pub fn MultiArrayList(comptime T: type) type {
         }
 
         fn allocatedBytes(self: Self) []align(sizes.big_align.toByteUnits()) u8 {
+            // If the list is empty, self.bytes is undefined and alignCast crashes.
+            // To avoid this, do an explicit check for empty list in debug mode.
+            // In release mode skip the alignment check altogether.
+            // The alignment of self.bytes is guaranteed in `setCapacity`.
+            @setRuntimeSafety(builtin.mode == .Debug);
+            if (builtin.mode == .Debug) {
+                if (self.capacity == 0) return &.{};
+            }
             return @alignCast(self.bytes[0..capacityInBytes(self.capacity)]);
-        }
-
-        fn alignedBytes(self: Self) [*]align(sizes.big_align.toByteUnits()) u8 {
-            return @alignCast(self.bytes);
         }
 
         fn FieldType(comptime field: Field) type {
@@ -924,20 +928,22 @@ test "ensure capacity on empty list" {
 
     var list: MultiArrayList(Foo) = .empty;
     defer list.deinit(ally);
+    try testing.expectEqualSlices(u32, &.{}, list.items(.a));
+    try testing.expectEqualSlices(u8, &.{}, list.items(.b));
 
     try list.ensureTotalCapacity(ally, 2);
     list.appendAssumeCapacity(.{ .a = 1, .b = 2 });
     list.appendAssumeCapacity(.{ .a = 3, .b = 4 });
 
-    try testing.expectEqualSlices(u32, &[_]u32{ 1, 3 }, list.items(.a));
-    try testing.expectEqualSlices(u8, &[_]u8{ 2, 4 }, list.items(.b));
+    try testing.expectEqualSlices(u32, &.{ 1, 3 }, list.items(.a));
+    try testing.expectEqualSlices(u8, &.{ 2, 4 }, list.items(.b));
 
     list.len = 0;
     list.appendAssumeCapacity(.{ .a = 5, .b = 6 });
     list.appendAssumeCapacity(.{ .a = 7, .b = 8 });
 
-    try testing.expectEqualSlices(u32, &[_]u32{ 5, 7 }, list.items(.a));
-    try testing.expectEqualSlices(u8, &[_]u8{ 6, 8 }, list.items(.b));
+    try testing.expectEqualSlices(u32, &.{ 5, 7 }, list.items(.a));
+    try testing.expectEqualSlices(u8, &.{ 6, 8 }, list.items(.b));
 
     list.len = 0;
     try list.ensureTotalCapacity(ally, 16);
@@ -945,8 +951,8 @@ test "ensure capacity on empty list" {
     list.appendAssumeCapacity(.{ .a = 9, .b = 10 });
     list.appendAssumeCapacity(.{ .a = 11, .b = 12 });
 
-    try testing.expectEqualSlices(u32, &[_]u32{ 9, 11 }, list.items(.a));
-    try testing.expectEqualSlices(u8, &[_]u8{ 10, 12 }, list.items(.b));
+    try testing.expectEqualSlices(u32, &.{ 9, 11 }, list.items(.a));
+    try testing.expectEqualSlices(u8, &.{ 10, 12 }, list.items(.b));
 }
 
 test "insert elements" {
@@ -964,8 +970,8 @@ test "insert elements" {
     list.insertAssumeCapacity(1, .{ .a = 2, .b = 3 });
     try list.insert(ally, 0, .{ .a = 3, .b = 4 });
 
-    try testing.expectEqualSlices(u8, &[_]u8{ 3, 1, 2 }, list.items(.a));
-    try testing.expectEqualSlices(u32, &[_]u32{ 4, 2, 3 }, list.items(.b));
+    try testing.expectEqualSlices(u8, &.{ 3, 1, 2 }, list.items(.a));
+    try testing.expectEqualSlices(u32, &.{ 4, 2, 3 }, list.items(.b));
 }
 
 test "initCapacity" {
