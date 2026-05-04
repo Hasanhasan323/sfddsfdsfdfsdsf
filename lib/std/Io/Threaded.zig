@@ -17373,6 +17373,7 @@ const use_parking_futex = switch (native_os) {
     .windows => true, // RtlWaitOnAddress is a userland implementation anyway
     .netbsd => true, // NetBSD has `futex(2)`, but it's historically been quite buggy. TODO: evaluate whether it's okay to use now.
     .illumos => true, // Illumos has no futex mechanism
+    .haiku => true, // Haiku has no futex mechanism
     else => false,
 };
 const use_parking_sleep = switch (native_os) {
@@ -17958,6 +17959,23 @@ fn park(
             }
         },
         .illumos => @panic("TODO: illumos lwp_park"),
+        .haiku => {
+            const timeout_us = switch (timeout) {
+                .none => std.c.B_INFINITE_TIMEOUT,
+                .deadline => |deadline| deadline.raw.toMicroseconds(),
+                .duration => |duration| nowPosix(duration.clock).addDuration(duration.raw).toMicroseconds(),
+            };
+            const user_thread: *std.c.user_thread = @ptrCast(@alignCast(std.c.tls_get(std.c.TLS_USER_THREAD_SLOT)));
+            while (true) {
+                user_thread.wait_status = 1;
+                switch (std.c._kern_block_thread(std.c.B_ABSOLUTE_TIMEOUT, timeout_us)) {
+                    0 => return,
+                    std.c.E.B_TIMED_OUT => return error.Timeout,
+                    std.c.E.B_INTERRUPTED => {},
+                    else => unreachable,
+                }
+            }
+        },
         else => comptime unreachable,
     }
 }
@@ -18000,6 +18018,22 @@ fn unpark(tids: []const UnparkTid, addr_hint: ?*const anyopaque) void {
             }
         },
         .illumos => @panic("TODO: illumos lwp_unpark"),
+        .haiku => {
+            for (tids) |tid| {
+                while (true) {
+                    var info: std.c.Thread_info = undefined;
+                    switch (std.c._kern_get_thread_info(@bitCast(tid), &info)) {
+                        0 => {},
+                        else => unreachable,
+                    }
+                    if (info.state == .B_THREAD_WAITING) break;
+                }
+                switch (std.c._kern_unblock_thread(@bitCast(tid), 0)) {
+                    0 => {},
+                    else => unreachable,
+                }
+            }
+        },
         else => comptime unreachable,
     }
 }
