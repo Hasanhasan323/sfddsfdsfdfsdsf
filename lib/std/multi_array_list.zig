@@ -199,32 +199,28 @@ pub fn MultiArrayList(comptime T: type) type {
                 alignment: usize,
             };
             var data: [fields.len]Data = undefined;
-            var bytes_per_capacity: usize = 0;
             for (fields, 0..) |field_info, i| {
                 data[i] = .{
                     .size = @sizeOf(field_info.type),
                     .field_index = i,
                     .alignment = field_info.alignment orelse @alignOf(field_info.type),
                 };
-                bytes_per_capacity += data[i].size;
             }
             const Sort = struct {
                 fn bigAlignmentFirst(_: void, lhs: Data, rhs: Data) bool {
                     return (lhs.alignment > rhs.alignment) or (lhs.alignment == rhs.alignment and lhs.size > rhs.size);
                 }
             };
-            @setEvalBranchQuota(3 * fields.len * fields.len);
+            @setEvalBranchQuota(3 * fields.len * std.math.log2(fields.len));
             mem.sort(Data, &data, {}, Sort.bigAlignmentFirst);
             var field_indexes: [fields.len]usize = undefined;
-            var field_offsets: [fields.len]usize = @splat(0);
+            var field_offsets: [fields.len]usize = undefined;
+            var bytes_per_capacity: usize = 0;
 
-            // TODO: make this linear again
             for (data, 0..) |elem, i| {
                 field_indexes[i] = elem.field_index;
-
-                for (data[i + 1 ..]) |other_field| {
-                    field_offsets[other_field.field_index] += elem.size;
-                }
+                field_offsets[elem.field_index] = bytes_per_capacity;
+                bytes_per_capacity += elem.size;
             }
 
             break :blk .{
