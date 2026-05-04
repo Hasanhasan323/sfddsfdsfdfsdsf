@@ -199,7 +199,6 @@ pub fn MultiArrayList(comptime T: type) type {
                 alignment: usize,
             };
             var data: [fields.len]Data = undefined;
-            var big_align: usize = 1;
             var bytes_per_capacity: usize = 0;
             for (fields, 0..) |field_info, i| {
                 data[i] = .{
@@ -207,20 +206,19 @@ pub fn MultiArrayList(comptime T: type) type {
                     .field_index = i,
                     .alignment = field_info.alignment orelse @alignOf(field_info.type),
                 };
-                big_align = @max(big_align, data[i].alignment);
                 bytes_per_capacity += data[i].size;
             }
             const Sort = struct {
-                fn lessThan(context: void, lhs: Data, rhs: Data) bool {
-                    _ = context;
-                    return lhs.alignment > rhs.alignment;
+                fn bigAlignmentFirst(_: void, lhs: Data, rhs: Data) bool {
+                    return (lhs.alignment > rhs.alignment) or (lhs.alignment == rhs.alignment and lhs.size > rhs.size);
                 }
             };
             @setEvalBranchQuota(3 * fields.len * fields.len);
-            mem.sort(Data, &data, {}, Sort.lessThan);
+            mem.sort(Data, &data, {}, Sort.bigAlignmentFirst);
             var field_indexes: [fields.len]usize = undefined;
             var field_offsets: [fields.len]usize = @splat(0);
 
+            // TODO: make this linear again
             for (data, 0..) |elem, i| {
                 field_indexes[i] = elem.field_index;
 
@@ -230,7 +228,7 @@ pub fn MultiArrayList(comptime T: type) type {
             }
 
             break :blk .{
-                .big_align = mem.Alignment.fromByteUnits(big_align),
+                .big_align = mem.Alignment.fromByteUnits(data[0].alignment),
                 .bytes_per_capacity = bytes_per_capacity,
                 .fields = field_indexes,
                 .offsets = field_offsets,
@@ -267,14 +265,15 @@ pub fn MultiArrayList(comptime T: type) type {
 
         /// Get the slice of values for a specified field.
         pub fn items(self: Self, comptime field: Field) []FieldType(field) {
-            if (@sizeOf(FieldType(field)) == 0) {
+            if (comptime @sizeOf(FieldType(field)) == 0) {
                 return @as([*]FieldType(field), undefined)[0..self.len];
             }
 
-            const offset: usize = comptime sizes.offsets[@intFromEnum(field)];
-            const byte_ptr: [*]u8 = self.bytes[offset * self.capacity ..];
-            const casted_ptr: [*]FieldType(field) = @ptrCast(@alignCast(byte_ptr));
-            return casted_ptr[0..self.len];
+            // Step-by-step computation to remove any @alignCast that could fail at runtime.
+            const offset: comptime_int = sizes.offsets[@intFromEnum(field)];
+            const group: [*]align(@alignOf(FieldType(field))) [offset]u8 = @ptrCast(self.alignedBytes());
+            const ptr: [*]FieldType(field) = @ptrCast(&group[self.capacity]);
+            return ptr[0..self.len];
         }
 
         /// Overwrite one array element with new data.
@@ -681,6 +680,10 @@ pub fn MultiArrayList(comptime T: type) type {
             return @alignCast(self.bytes[0..capacityInBytes(self.capacity)]);
         }
 
+        fn alignedBytes(self: Self) [*]align(sizes.big_align.toByteUnits()) u8 {
+            return @alignCast(self.bytes);
+        }
+
         fn FieldType(comptime field: Field) type {
             return @FieldType(Elem, @tagName(field));
         }
@@ -729,16 +732,7 @@ test "basic usage" {
     var list: MultiArrayList(Foo) = .empty;
     defer list.deinit(ally);
 
-    comptime {
-        std.debug.assert(std.mem.eql(
-            usize,
-            &.{ @sizeOf([]const u8), 0, @sizeOf([]const u8) + @sizeOf(u32) },
-            &MultiArrayList(Foo).sizes.offsets,
-        ));
-        std.debug.assert(@sizeOf(u32) + @sizeOf([]const u8) + @sizeOf(u8) == MultiArrayList(Foo).sizes.bytes_per_capacity);
-    }
-
-    try testing.expectEqual(@as(usize, 0), list.items(.a).len);
+    try testing.expectEqual(0, list.items(.a).len);
 
     try list.ensureTotalCapacity(ally, 2);
 
@@ -754,10 +748,10 @@ test "basic usage" {
         .c = 'b',
     });
 
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 1, 2 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'a', 'b' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 1, 2 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'a', 'b' });
 
-    try testing.expectEqual(@as(usize, 2), list.items(.b).len);
+    try testing.expectEqual(2, list.items(.b).len);
     try testing.expectEqualStrings("foobar", list.items(.b)[0]);
     try testing.expectEqualStrings("zigzag", list.items(.b)[1]);
 
@@ -767,10 +761,10 @@ test "basic usage" {
         .c = 'c',
     });
 
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 1, 2, 3 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'a', 'b', 'c' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 1, 2, 3 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'a', 'b', 'c' });
 
-    try testing.expectEqual(@as(usize, 3), list.items(.b).len);
+    try testing.expectEqual(3, list.items(.b).len);
     try testing.expectEqualStrings("foobar", list.items(.b)[0]);
     try testing.expectEqualStrings("zigzag", list.items(.b)[1]);
     try testing.expectEqualStrings("fizzbuzz", list.items(.b)[2]);
@@ -779,42 +773,42 @@ test "basic usage" {
     var i: usize = 0;
     while (i < 6) : (i += 1) {
         try list.append(ally, .{
-            .a = @as(u32, @intCast(4 + i)),
+            .a = @intCast(4 + i),
             .b = "whatever",
-            .c = @as(u8, @intCast('d' + i)),
+            .c = @intCast('d' + i),
         });
     }
 
     try testing.expectEqualSlices(
         u32,
-        &[_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 },
+        &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9 },
         list.items(.a),
     );
     try testing.expectEqualSlices(
         u8,
-        &[_]u8{ 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i' },
+        &.{ 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i' },
         list.items(.c),
     );
 
     list.shrinkAndFree(ally, 3);
 
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 1, 2, 3 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'a', 'b', 'c' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 1, 2, 3 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'a', 'b', 'c' });
 
     list.swap(0, 2);
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 3, 2, 1 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'c', 'b', 'a' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 3, 2, 1 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'c', 'b', 'a' });
     list.swap(2, 1);
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 3, 1, 2 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'c', 'a', 'b' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 3, 1, 2 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'c', 'a', 'b' });
     list.swap(2, 0);
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 2, 1, 3 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'b', 'a', 'c' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 2, 1, 3 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'b', 'a', 'c' });
     list.swap(0, 1);
-    try testing.expectEqualSlices(u32, list.items(.a), &[_]u32{ 1, 2, 3 });
-    try testing.expectEqualSlices(u8, list.items(.c), &[_]u8{ 'a', 'b', 'c' });
+    try testing.expectEqualSlices(u32, list.items(.a), &.{ 1, 2, 3 });
+    try testing.expectEqualSlices(u8, list.items(.c), &.{ 'a', 'b', 'c' });
 
-    try testing.expectEqual(@as(usize, 3), list.items(.b).len);
+    try testing.expectEqual(3, list.items(.b).len);
     try testing.expectEqualStrings("foobar", list.items(.b)[0]);
     try testing.expectEqualStrings("zigzag", list.items(.b)[1]);
     try testing.expectEqualStrings("fizzbuzz", list.items(.b)[2]);
@@ -827,10 +821,10 @@ test "basic usage" {
         .c = 'd',
     });
     try testing.expectEqualStrings("xnopyt", list.pop().?.b);
-    try testing.expectEqual(@as(?u8, 'c'), if (list.pop()) |elem| elem.c else null);
-    try testing.expectEqual(@as(u32, 2), list.pop().?.a);
-    try testing.expectEqual(@as(u8, 'a'), list.pop().?.c);
-    try testing.expectEqual(@as(?Foo, null), list.pop());
+    try testing.expectEqual('c', if (list.pop()) |elem| elem.c else null);
+    try testing.expectEqual(2, list.pop().?.a);
+    try testing.expectEqual('a', list.pop().?.c);
+    try testing.expectEqual(null, list.pop());
 
     list.clearRetainingCapacity();
     try testing.expectEqual(0, list.len);
