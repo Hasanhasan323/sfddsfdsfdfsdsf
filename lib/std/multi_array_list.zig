@@ -188,10 +188,13 @@ pub fn MultiArrayList(comptime T: type) type {
         const fields = meta.fields(Elem);
 
         /// Describes the memory layout of the MultiArrayList.
-        /// `sizes.big_align` is the overall alignment of the allocation, which equals the maximum field alignment.
-        /// `sizes.bytes_per_capacity` is the number of bytes needed per capacity, it's the sum of the size of each T fields.
-        /// `sizes.fields` contains the id of each field, in order of their appearance
-        /// `sizes.offsets` contains for each field the bytes size of each preceding fields
+        /// `sizes.big_align`: the overall alignment of the allocation, equal to the maximum field alignment.
+        /// `sizes.bytes_per_capacity`: the unaligned sum of `T`'s field sizes.
+        /// `sizes.fields`: array of field ids.  a mapping from alignment-sorted order to declaration order.
+        /// `sizes.offsets`: array of field offsets.
+        /// `sizes.bytes`: array of @sizeOf each T field. Sorted by alignment.
+        /// Note: sizes.bytes is not used in Zig anymore, only by lldb-zig.
+        /// TODO: update lldb-zig to use sizes.offsets instead, and remove it.
         const sizes = blk: {
             const Data = struct {
                 size: usize,
@@ -215,11 +218,13 @@ pub fn MultiArrayList(comptime T: type) type {
             mem.sort(Data, &data, {}, Sort.bigAlignmentFirst);
             var field_indexes: [fields.len]usize = undefined;
             var field_offsets: [fields.len]usize = undefined;
+            var bytes: [fields.len]usize = undefined;
             var bytes_per_capacity: usize = 0;
 
             for (data, 0..) |elem, i| {
                 field_indexes[i] = elem.field_index;
                 field_offsets[elem.field_index] = bytes_per_capacity;
+                bytes[i] = elem.size;
                 bytes_per_capacity += elem.size;
             }
 
@@ -228,6 +233,7 @@ pub fn MultiArrayList(comptime T: type) type {
                 .bytes_per_capacity = bytes_per_capacity,
                 .fields = field_indexes,
                 .offsets = field_offsets,
+                .bytes = bytes,
             };
         };
 
