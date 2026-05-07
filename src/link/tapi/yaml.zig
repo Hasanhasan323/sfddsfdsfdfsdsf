@@ -396,9 +396,9 @@ pub const Yaml = struct {
         const union_info = @typeInfo(T).@"union";
 
         if (union_info.tag_type) |_| {
-            inline for (union_info.fields) |field| {
-                if (self.parseValue(field.type, value)) |u_value| {
-                    return @unionInit(T, field.name, u_value);
+            inline for (union_info.field_names, union_info.field_types) |field_name, field_type| {
+                if (self.parseValue(field_type, value)) |u_value| {
+                    return @unionInit(T, field_name, u_value);
                 } else |err| {
                     if (@as(@TypeOf(err) || error{TypeMismatch}, err) != error.TypeMismatch) return err;
                 }
@@ -418,22 +418,22 @@ pub const Yaml = struct {
         const struct_info = @typeInfo(T).@"struct";
         var parsed: T = undefined;
 
-        inline for (struct_info.fields) |field| {
-            const value: ?Value = map.get(field.name) orelse blk: {
-                const field_name = try mem.replaceOwned(u8, self.arena.allocator(), field.name, "_", "-");
-                break :blk map.get(field_name);
+        inline for (struct_info.field_names, struct_info.field_types) |field_name, field_type| {
+            const value: ?Value = map.get(field_name) orelse blk: {
+                const field_name_ = try mem.replaceOwned(u8, self.arena.allocator(), field_name, "_", "-");
+                break :blk map.get(field_name_);
             };
 
-            if (@typeInfo(field.type) == .optional) {
-                @field(parsed, field.name) = try self.parseOptional(field.type, value);
+            if (@typeInfo(field_type) == .optional) {
+                @field(parsed, field_name) = try self.parseOptional(field_type, value);
                 continue;
             }
 
             const unwrapped = value orelse {
-                log.debug("missing struct field: {s}: {s}", .{ field.name, @typeName(field.type) });
+                log.debug("missing struct field: {s}: {s}", .{ field_name, @typeName(field_type) });
                 return error.StructFieldMissing;
             };
-            @field(parsed, field.name) = try self.parseValue(field.type, unwrapped);
+            @field(parsed, field_name) = try self.parseValue(field_type, unwrapped);
         }
 
         return parsed;
