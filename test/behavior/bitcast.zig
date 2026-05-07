@@ -49,8 +49,8 @@ test "@bitCast iX -> uX exotic integers" {
 }
 
 fn testBitCast(comptime N: usize) !void {
-    const iN = std.meta.Int(.signed, N);
-    const uN = std.meta.Int(.unsigned, N);
+    const iN = @Int(.signed, N);
+    const uN = @Int(.unsigned, N);
 
     try expect(conv_iN(N, -1) == maxInt(uN));
     try expect(conv_uN(N, maxInt(uN)) == -1);
@@ -69,12 +69,12 @@ fn testBitCast(comptime N: usize) !void {
     }
 }
 
-fn conv_iN(comptime N: usize, x: std.meta.Int(.signed, N)) std.meta.Int(.unsigned, N) {
-    return @as(std.meta.Int(.unsigned, N), @bitCast(x));
+fn conv_iN(comptime N: usize, x: @Int(.signed, N)) @Int(.unsigned, N) {
+    return @as(@Int(.unsigned, N), @bitCast(x));
 }
 
-fn conv_uN(comptime N: usize, x: std.meta.Int(.unsigned, N)) std.meta.Int(.signed, N) {
-    return @as(std.meta.Int(.signed, N), @bitCast(x));
+fn conv_uN(comptime N: usize, x: @Int(.unsigned, N)) @Int(.signed, N) {
+    return @as(@Int(.signed, N), @bitCast(x));
 }
 
 test "bitcast uX to bytes" {
@@ -101,7 +101,7 @@ fn testBitCastuXToBytes(comptime N: usize) !void {
     // on the platforms we target. If the above behavior is restricted after all,
     // this test should be deleted.
 
-    const T = std.meta.Int(.unsigned, N);
+    const T = @Int(.unsigned, N);
     for ([_]T{ 0, ~@as(T, 0) }) |init_value| {
         var x: T = init_value;
         const bytes = std.mem.asBytes(&x);
@@ -546,6 +546,45 @@ test "@bitCast of extern struct containing pointer" {
             a = .{ .ptr = &x };
             const b: B = @bitCast(a);
             try expect(b.ptr.* == 123);
+        }
+    };
+
+    try S.doTheTest();
+    try comptime S.doTheTest();
+}
+
+test "@bitCast of extern struct to float" {
+    if (builtin.zig_backend == .stage2_wasm) return error.SkipZigTest;
+
+    const S = struct {
+        const S = extern struct {
+            x: u16,
+            y: u16,
+        };
+        fn doTheTest() !void {
+            var s: S = .{ .x = 0, .y = 0 };
+            _ = &s;
+            const a: f32 = @bitCast(s);
+            try expect(a == 0);
+        }
+    };
+
+    try S.doTheTest();
+    try comptime S.doTheTest();
+}
+
+test "@bitCast of float to extern struct" {
+    if (builtin.zig_backend == .stage2_wasm) return error.SkipZigTest;
+
+    const S = struct {
+        const S = extern struct {
+            x: u32,
+        };
+        fn doTheTest() !void {
+            var a: f32 = -0.0;
+            _ = &a;
+            const s: S = @bitCast(a);
+            try expect(s.x == 0x80000000);
         }
     };
 
