@@ -214,8 +214,8 @@ pub const Value = union(enum) {
                 var list: std.ArrayList(Value) = try .initCapacity(arena);
                 defer list.deinit();
 
-                inline for (info.fields) |field| {
-                    if (try encode(arena, @field(input, field.name))) |value| {
+                inline for (info.field_names) |field_name| {
+                    if (try encode(arena, @field(input, field_name))) |value| {
                         list.appendAssumeCapacity(value);
                     }
                 }
@@ -224,11 +224,11 @@ pub const Value = union(enum) {
             } else {
                 var map = Map.init(arena);
                 errdefer map.deinit();
-                try map.ensureTotalCapacity(info.fields.len);
+                try map.ensureTotalCapacity(info.field_names.len);
 
-                inline for (info.fields) |field| {
-                    if (try encode(arena, @field(input, field.name))) |value| {
-                        const key = try arena.dupe(u8, field.name);
+                inline for (info.field_names) |field_name| {
+                    if (try encode(arena, @field(input, field_name))) |value| {
+                        const key = try arena.dupe(u8, field_name);
                         map.putAssumeCapacityNoClobber(key, value);
                     }
                 }
@@ -237,9 +237,9 @@ pub const Value = union(enum) {
             },
 
             .@"union" => |info| if (info.tag_type) |tag_type| {
-                inline for (info.fields) |field| {
-                    if (@field(tag_type, field.name) == input) {
-                        return try encode(arena, @field(input, field.name));
+                inline for (info.field_names) |field_name| {
+                    if (@field(tag_type, field_name) == input) {
+                        return try encode(arena, @field(input, field_name));
                     }
                 } else unreachable;
             } else return error.UntaggedUnion,

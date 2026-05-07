@@ -153,12 +153,12 @@ fn getCpuInfoFromRegistry(core: usize, args: anytype) !void {
     );
     switch (res) {
         .SUCCESS => {
-            inline for (fields_info, 0..) |field, i| switch (@field(args, field.name).value_type) {
+            inline for (fields_info.field_names, 0..) |field_name, i| switch (@field(args, field_name).value_type) {
                 .SZ,
                 .EXPAND_SZ,
                 .MULTI_SZ,
                 => {
-                    var buf = @field(args, field.name).value_buf;
+                    var buf = @field(args, field_name).value_buf;
                     const entry: *const std.os.windows.UNICODE_STRING = @ptrCast(table[i + 1].EntryContext);
                     const len = try std.unicode.utf16LeToUtf8(buf, entry.slice());
                     buf[len] = 0;
@@ -169,12 +169,12 @@ fn getCpuInfoFromRegistry(core: usize, args: anytype) !void {
                 .QWORD,
                 => {
                     const entry: [*]const u8 = @ptrCast(table[i + 1].EntryContext);
-                    switch (@field(args, field.name).value_type) {
+                    switch (@field(args, field_name).value_type) {
                         .DWORD, .DWORD_BIG_ENDIAN => {
-                            @memcpy(@field(args, field.name).value_buf[0..4], entry[0..4]);
+                            @memcpy(@field(args, field_name).value_buf[0..4], entry[0..4]);
                         },
                         .QWORD => {
-                            @memcpy(@field(args, field.name).value_buf[0..8], entry[0..8]);
+                            @memcpy(@field(args, field_name).value_buf[0..8], entry[0..8]);
                         },
                         else => unreachable,
                     }
