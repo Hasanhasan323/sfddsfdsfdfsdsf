@@ -1330,6 +1330,12 @@ fn runCommand(
                         try interp_argv.append("-Sinherit-env");
                         try interp_argv.append(argv[0]);
                         try interp_argv.appendSlice(argv[1..]);
+
+                        // Enable more detailed backtraces by default, but allow the user to override this (e.g.
+                        // with `WASMTIME_BACKTRACE_DETAILS=0`) if desired.
+                        if (environ_map.get("WASMTIME_BACKTRACE_DETAILS") == null) {
+                            try environ_map.put("WASMTIME_BACKTRACE_DETAILS", "1");
+                        }
                     } else {
                         return failForeign(run, "-fwasmtime", argv[0], exe);
                     }
