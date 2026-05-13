@@ -54,6 +54,7 @@ comptime {
         symbol(&coshf, "coshf");
         symbol(&modff, "modff");
         symbol(&tanhf, "tanhf");
+        symbol(&nearbyintl, "nearbyintl");
     }
 
     if (builtin.target.isMuslLibC() or builtin.target.isWasiLibC()) {
@@ -87,6 +88,8 @@ comptime {
         symbol(&copysignf, "copysignf");
         symbol(&rint, "rint");
         symbol(&rintf, "rintf");
+        symbol(&nearbyint, "nearbyint");
+        symbol(&nearbyintf, "nearbyintf");
     }
 }
 
@@ -391,6 +394,18 @@ fn rintl(x: c_longdouble) callconv(.c) c_longdouble {
     if (y == 0)
         return 0 * x;
     return y;
+}
+
+fn nearbyint(x: f64) callconv(.c) f64 {
+    return @trunc(rint(x));
+}
+
+fn nearbyintf(x: f32) callconv(.c) f32 {
+    return @trunc(rintf(x));
+}
+
+fn nearbyintl(x: c_longdouble) callconv(.c) c_longdouble {
+    return @trunc(rintl(x));
 }
 
 fn tanh(x: f64) callconv(.c) f64 {
