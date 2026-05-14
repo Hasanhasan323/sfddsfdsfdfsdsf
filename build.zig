@@ -1516,16 +1516,13 @@ fn generateLangRef(b: *std.Build) std.Build.LazyPath {
         const out_basename = b.fmt("{s}.out", .{std.fs.path.stem(entry.name)});
         const cmd = b.addRunArtifact(doctest_exe);
         cmd.addArgs(&.{
-            "--zig",        b.graph.zig_exe,
+            b.graph.zig_exe,
+            b.fmt("--zig-lib-dir={f}", .{b.graph.zig_lib_directory}),
             // TODO: enhance doctest to use "--listen=-" rather than operating
             // in a temporary directory
-            "--cache-root", b.cache_root.path orelse ".",
+            b.cache_root.path orelse ".",
         });
-        cmd.addArgs(&.{ "--zig-lib-dir", b.fmt("{f}", .{b.graph.zig_lib_directory}) });
-        cmd.addArgs(&.{"-i"});
         cmd.addFileArg(b.path(b.fmt("doc/langref/{s}", .{entry.name})));
-
-        cmd.addArgs(&.{"-o"});
         _ = wf.addCopyFile(cmd.addOutputFileArg(out_basename), out_basename);
     }
 
@@ -1539,7 +1536,6 @@ fn generateLangRef(b: *std.Build) std.Build.LazyPath {
     });
 
     const docgen_cmd = b.addRunArtifact(docgen_exe);
-    docgen_cmd.addArgs(&.{"--code-dir"});
     docgen_cmd.addDirectoryArg(wf.getDirectory());
 
     docgen_cmd.addFileArg(b.path("doc/langref.html.in"));
